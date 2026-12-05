@@ -5,7 +5,7 @@ IOS_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$IOS_DIR/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build/ios"
 DIST_DIR="$ROOT_DIR/dist"
-VERSION="5.0.0"
+VERSION="5.0.1"
 IPA_NAME="OpenSourceHub-iOS-${VERSION}-unsigned.ipa"
 
 mkdir -p "$BUILD_DIR" "$DIST_DIR"
@@ -54,6 +54,25 @@ if [[ ! -f "$APP_PATH/LaunchScreen.storyboardc/Info.plist" ]]; then
   exit 1
 fi
 plutil -lint "$APP_PATH/Info.plist"
+LAUNCH_SB=$(/usr/libexec/PlistBuddy -c "Print :UILaunchStoryboardName" "$APP_PATH/Info.plist" 2>/dev/null || true)
+if [[ "$LAUNCH_SB" != "LaunchScreen" ]]; then
+  echo "Error: Built Info.plist UILaunchStoryboardName='$LAUNCH_SB' (expected 'LaunchScreen') — aborting to prevent letterboxed IPA!" >&2
+  plutil -p "$APP_PATH/Info.plist" >&2
+  exit 1
+fi
+BUILT_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Info.plist" 2>/dev/null || true)
+if [[ "$BUILT_VER" != "$VERSION" ]]; then
+  echo "Error: Built Info.plist CFBundleShortVersionString='$BUILT_VER' (expected '$VERSION') — Info.plist was unexpectedly overwritten!" >&2
+  plutil -p "$APP_PATH/Info.plist" >&2
+  exit 1
+fi
+if ! /usr/libexec/PlistBuddy -c "Print :UISupportedInterfaceOrientations:0" "$APP_PATH/Info.plist" >/dev/null 2>&1; then
+  echo "Error: Built Info.plist missing UISupportedInterfaceOrientations — aborting!" >&2
+  plutil -p "$APP_PATH/Info.plist" >&2
+  exit 1
+fi
+echo "Verified built Info.plist:"
+plutil -p "$APP_PATH/Info.plist"
 echo "Verified LaunchScreen.storyboardc contents:"
 ls -la "$APP_PATH/LaunchScreen.storyboardc"
 

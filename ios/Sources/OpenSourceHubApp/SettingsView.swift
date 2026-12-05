@@ -97,7 +97,7 @@ struct SettingsView: View {
                         settingsCardRow(
                             icon: "info.circle.fill",
                             title: "关于与同步日志",
-                            subtitle: "OpenSource Hub iOS 5.0.0 · 原生独立离线版"
+                            subtitle: "OpenSource Hub iOS 5.0.1 · 原生独立离线版"
                         )
                     }
                     .buttonStyle(.plain)
@@ -1132,7 +1132,7 @@ private struct AboutAndLogsView: View {
         List {
             Section("关于") {
                 LabeledContent("应用名称", value: "OpenSource Hub")
-                LabeledContent("版本", value: "5.0.0 (iOS 独立版)")
+                LabeledContent("版本", value: "5.0.1 (iOS 独立版)")
                 LabeledContent("架构", value: "纯 SwiftUI + WebKit + 系统 SQLite3")
             }
 
