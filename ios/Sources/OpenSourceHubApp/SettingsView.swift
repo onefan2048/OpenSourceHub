@@ -97,7 +97,7 @@ struct SettingsView: View {
                         settingsCardRow(
                             icon: "info.circle.fill",
                             title: "关于与同步日志",
-                            subtitle: "OpenSource Hub iOS 4.0.0 · 原生独立离线版"
+                            subtitle: "OpenSource Hub iOS 5.0.0 · 原生独立离线版"
                         )
                     }
                     .buttonStyle(.plain)
@@ -599,7 +599,7 @@ private struct BackupAndCloudSyncView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("本地备份与还原")
                         .font(.headline)
-                    Text("备份文件包含软件源列表、多级分类结构、项目备注、已登录账号与全部设置项，支持直接从本地文件或剪贴板导入。")
+                    Text("备份文件包含软件源列表、多级分类结构、项目备注、已登录账号与全部设置项，支持直接从本地文件或剪贴板导入。导入时优先追加新软件源并保留本地已有项目。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -653,7 +653,7 @@ private struct BackupAndCloudSyncView: View {
                         do {
                             let res = try CloudBackupEngine.importJSONData(store: app.store, data: data, passphrase: passphrase)
                             app.reloadAll()
-                            app.showToast("已从剪贴板还原（新增 \(res.addedRepos) 个、更新 \(res.updatedRepos) 个软件源）")
+                            app.showToast("已从剪贴板还原（新增 \(res.addedRepos) 个软件源，保留原有 \(res.skippedRepos) 个）")
                         } catch {
                             app.showToast("还原失败: \(error.localizedDescription)")
                         }
@@ -680,7 +680,7 @@ private struct BackupAndCloudSyncView: View {
                     do {
                         let res = try CloudBackupEngine.importJSONData(store: app.store, data: data, passphrase: passphrase)
                         app.reloadAll()
-                        app.showToast("还原成功（新增 \(res.addedRepos) 个、更新 \(res.updatedRepos) 个软件源）")
+                        app.showToast("还原成功（新增 \(res.addedRepos) 个软件源，保留原有 \(res.skippedRepos) 个）")
                     } catch {
                         app.showToast("还原失败: \(error.localizedDescription)")
                     }
@@ -1132,7 +1132,7 @@ private struct AboutAndLogsView: View {
         List {
             Section("关于") {
                 LabeledContent("应用名称", value: "OpenSource Hub")
-                LabeledContent("版本", value: "4.0.0 (iOS 独立版)")
+                LabeledContent("版本", value: "5.0.0 (iOS 独立版)")
                 LabeledContent("架构", value: "纯 SwiftUI + WebKit + 系统 SQLite3")
             }
 

@@ -22,14 +22,15 @@ struct NotificationsView: View {
 
     enum SectionFilter: String, CaseIterable {
         case all = "全部板块"
-        case account = "我的回复"
         case repo = "软件源更新"
+        case account = "我的回复"
     }
 
     @State private var sectionFilter: SectionFilter = .all
     @State private var selectedAccountId: Int64? = nil // nil = all accounts
     @State private var selectedKind: String = "all" // all | issue | discussion
     @State private var unreadOnly = false
+    @State private var navigateRepoId: Int64? = nil
 
     private var filteredAccountReplies: [AccountNotificationItem] {
         app.accountNotifications.filter { item in
@@ -81,13 +82,18 @@ struct NotificationsView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    // Section Filter Bar (Matches Docker Notification Center)
+                    // Section Filter Bar (Swapped: Repo Updates before Account Replies)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             sectionChip(.all, title: "全部板块 (未读 \(app.stats.totalUnread))")
-                            sectionChip(.account, title: "我的 Issue & Discussion 回复 (\(app.stats.unreadAccountNotifications))")
                             sectionChip(.repo, title: "软件源更新通知 (\(app.stats.unreadNotifications))")
+                            sectionChip(.account, title: "我的 Issue & Discussion 回复 (\(app.stats.unreadAccountNotifications))")
                         }
+                    }
+
+                    // 1. Repository Version Update Notifications Section
+                    if sectionFilter == .all || sectionFilter == .repo {
+                        repoUpdatesSection
                     }
 
                     // Multi-account & kind filter bar when showing account replies
@@ -95,14 +101,9 @@ struct NotificationsView: View {
                         accountFilterBar
                     }
 
-                    // 1. Account Issue & Discussion Replies Section
+                    // 2. Account Issue & Discussion Replies Section
                     if sectionFilter == .all || sectionFilter == .account {
                         accountRepliesSection
-                    }
-
-                    // 2. Repository Version Update Notifications Section
-                    if sectionFilter == .all || sectionFilter == .repo {
-                        repoUpdatesSection
                     }
                 }
                 .padding(.horizontal, 16)
@@ -111,6 +112,14 @@ struct NotificationsView: View {
             .background(HubTheme.canvas(scheme).ignoresSafeArea())
             .navigationTitle("通知中心")
             .navigationBarTitleDisplayMode(.large)
+            .navigationDestination(isPresented: Binding(
+                get: { navigateRepoId != nil },
+                set: { if !$0 { navigateRepoId = nil } }
+            )) {
+                if let rid = navigateRepoId {
+                    RepoDetailView(repoId: rid)
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(unreadOnly ? "显示全部" : "仅看未读") {
@@ -388,62 +397,86 @@ struct NotificationsView: View {
                 .hubCard(padding: 22)
             } else {
                 ForEach(groupedRepoNotifs) { group in
-                    Button {
-                        app.markNotificationsRead(ids: group.ids)
-                        if let s = group.url, let url = URL(string: s) {
-                            openURL(url)
-                        }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .top, spacing: 6) {
-                                if group.isUnread {
-                                    Circle()
-                                        .fill(HubTheme.accent)
-                                        .frame(width: 8, height: 8)
-                                        .padding(.top, 5)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button {
+                            app.markNotificationsRead(ids: group.ids)
+                            let existsLocally = app.repos.contains(where: { $0.id == group.repositoryId })
+                                || app.store.getRepository(id: group.repositoryId) != nil
+                            if existsLocally {
+                                navigateRepoId = group.repositoryId
+                            } else {
+                                app.showToast("该软件源已不在本地列表中")
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .top, spacing: 6) {
+                                    if group.isUnread {
+                                        Circle()
+                                            .fill(HubTheme.accent)
+                                            .frame(width: 8, height: 8)
+                                            .padding(.top, 5)
+                                    }
+                                    Text(group.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                    Spacer()
+                                    Text(DateFmt.shortDateTime(group.createdAt))
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
                                 }
-                                Text(group.title)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                Spacer()
-                                Text(DateFmt.shortDateTime(group.createdAt))
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                            }
 
-                            if let body = group.body, !body.isEmpty {
-                                Text(body)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                            }
+                                if let body = group.body, !body.isEmpty {
+                                    Text(body)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
 
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(Array(group.channels.enumerated()), id: \.offset) { _, ch in
-                                        channelBadge(ch.channel, status: ch.status)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 6) {
+                                        ForEach(Array(group.channels.enumerated()), id: \.offset) { _, ch in
+                                            channelBadge(ch.channel, status: ch.status)
+                                        }
                                     }
                                 }
-                            }
 
-                            let failedErrors = group.channels.filter { $0.status == "failed" && ($0.error?.isEmpty == false) }
-                            ForEach(Array(failedErrors.enumerated()), id: \.offset) { _, f in
-                                Text("\(channelLabel(f.channel)) 发送失败: \(f.error ?? "")")
-                                    .font(.caption2)
-                                    .foregroundStyle(.red)
+                                let failedErrors = group.channels.filter { $0.status == "failed" && ($0.error?.isEmpty == false) }
+                                ForEach(Array(failedErrors.enumerated()), id: \.offset) { _, f in
+                                    Text("\(channelLabel(f.channel)) 发送失败: \(f.error ?? "")")
+                                        .font(.caption2)
+                                        .foregroundStyle(.red)
+                                }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
 
+                        HStack {
                             if let repoName = group.repoFullName {
                                 Text(repoName)
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
+                            Spacer()
+                            if let s = group.url, let url = URL(string: s) {
+                                Button {
+                                    app.markNotificationsRead(ids: group.ids)
+                                    openURL(url)
+                                } label: {
+                                    HStack(spacing: 2) {
+                                        Text("GitHub")
+                                        Image(systemName: "arrow.up.right.square")
+                                    }
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        .hubCard(padding: 14, radius: 18)
                     }
-                    .buttonStyle(.plain)
+                    .hubCard(padding: 14, radius: 18)
                 }
             }
         }

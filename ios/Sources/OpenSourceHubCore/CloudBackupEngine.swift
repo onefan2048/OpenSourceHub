@@ -6,6 +6,7 @@ public struct BackupImportSummary: Equatable, Sendable {
     public var restoredCategories: Int
     public var addedRepos: Int
     public var updatedRepos: Int
+    public var skippedRepos: Int = 0
     public var restoredSettings: Int
     public var restoredAccounts: Int
     public var exportedAt: String
@@ -212,7 +213,8 @@ public enum CloudBackupEngine {
 
         var restoredCategories = 0
         var addedRepos = 0
-        var updatedRepos = 0
+        let updatedRepos = 0
+        var skippedRepos = 0
         var restoredSettings = 0
         var restoredAccounts = 0
 
@@ -243,21 +245,27 @@ public enum CloudBackupEngine {
             }
         }
 
-        // 2) Restore settings
+        // 2) Restore settings (append-only: preserve customized local settings)
+        let currentSettings = store.getAllSettings()
         if let settings = obj["settings"] as? [String: Any] {
             for (k, rawVal) in settings {
-                guard HubSettings.defaults[k] != nil, !excludedSettingKeys.contains(k) else { continue }
+                guard let defaultVal = HubSettings.defaults[k], !excludedSettingKeys.contains(k) else { continue }
                 let val = String(describing: rawVal).trimmingCharacters(in: .whitespacesAndNewlines)
                 if val.hasPrefix("••••••") || val.isEmpty { continue }
-                store.setSetting(k, value: val)
-                restoredSettings += 1
+                let existingVal = (currentSettings[k] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if existingVal.isEmpty || existingVal == defaultVal {
+                    store.setSetting(k, value: val)
+                    restoredSettings += 1
+                }
             }
         }
 
-        // 3) Restore GitHub accounts
+        // 3) Restore GitHub accounts (append-only: preserve existing logged-in accounts)
+        let existingLogins = Set(store.listGitHubAccounts().map { $0.login.lowercased() })
         if let accounts = obj["githubAccounts"] as? [[String: Any]] {
             for a in accounts {
                 guard let login = a["login"] as? String, !login.isEmpty,
+                      !existingLogins.contains(login.lowercased()),
                       let token = a["token"] as? String, !token.isEmpty, !token.contains("••••••") else { continue }
                 store.upsertGitHubAccount(
                     login: login,
@@ -274,7 +282,7 @@ public enum CloudBackupEngine {
             }
         }
 
-        // 4) Restore repositories + multi-level category path + project note
+        // 4) Restore repositories (append-only: preserve existing local repos, only add missing ones)
         for rawItem in repoList {
             var dict: [String: Any] = [:]
             let fullName: String
@@ -294,6 +302,10 @@ public enum CloudBackupEngine {
             }
 
             guard case let .ok(ref) = RepoParser.parse(fullName) else { continue }
+            if store.findRepository(fullNameKey: ref.fullNameKey) != nil {
+                skippedRepos += 1
+                continue
+            }
             let catPath = (dict["categoryPath"] as? String) ?? (dict["categoryName"] as? String)
             let categoryId = catPath.flatMap { store.ensureCategoryPath($0) }
 
@@ -323,7 +335,7 @@ public enum CloudBackupEngine {
             }
 
             store.updateRepository(pair.repo)
-            if pair.created { addedRepos += 1 } else { updatedRepos += 1 }
+            addedRepos += 1
         }
 
         let exportedAt = (obj["exportedAt"] as? String) ?? ISO8601DateFormatter().string(from: Date())
@@ -331,6 +343,7 @@ public enum CloudBackupEngine {
             restoredCategories: restoredCategories,
             addedRepos: addedRepos,
             updatedRepos: updatedRepos,
+            skippedRepos: skippedRepos,
             restoredSettings: restoredSettings,
             restoredAccounts: restoredAccounts,
             exportedAt: exportedAt
@@ -399,7 +412,7 @@ public enum CloudBackupEngine {
                 }
                 let imported = try importJSONData(store: store, data: remoteData, passphrase: passphrase)
                 let nowStr = iso.string(from: Date())
-                let summary = "已从 \(providerLabel) 恢复（新增 \(imported.addedRepos) 个、更新 \(imported.updatedRepos) 个软件源）"
+                let summary = "已从 \(providerLabel) 追加恢复（新增 \(imported.addedRepos) 个软件源，保留原有 \(imported.skippedRepos) 个）"
                 store.setSetting("cloud.lastSyncedAt", value: nowStr)
                 store.setSetting("cloud.lastStatus", value: summary)
                 return CloudSyncResult(ok: true, action: "pulled", summary: summary)
@@ -415,7 +428,7 @@ public enum CloudBackupEngine {
                         let mergedData = try exportJSONData(store: store, passphrase: passphrase)
                         try await pushRemote(mergedData)
                         let nowStr = iso.string(from: Date())
-                        let summary = "已与 \(providerLabel) 双向同步（合并新增 \(imported.addedRepos) 个、更新 \(imported.updatedRepos) 个软件源）"
+                        let summary = "已与 \(providerLabel) 双向追加同步（新增 \(imported.addedRepos) 个软件源，保留原有 \(imported.skippedRepos) 个）"
                         store.setSetting("cloud.lastSyncedAt", value: nowStr)
                         store.setSetting("cloud.lastStatus", value: summary)
                         return CloudSyncResult(ok: true, action: "merged", summary: summary)
